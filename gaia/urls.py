@@ -1,3 +1,4 @@
+
 from django.contrib import admin
 from django.urls import path, include
 from django.shortcuts import render
@@ -23,10 +24,12 @@ urlpatterns = [
 
     path("products/", include("products.urls")),
     path("api/products/", include("products.api_urls")),
+    path("api/accounts/", include("accounts.api_urls")),
     path("api/transactions/", include("transaction.api_urls")),
     path("transaction/", include("transaction.urls")),
     path("chat/", include("chat.urls")),
     path("reviews/", include("reviews.urls")),
+    path("api/reviews/", include("reviews.api_urls")),
 
     # Pratinjau halaman 404 (produksi otomatis pakai templates/404.html)
     path("404/", not_found, name="preview-404"),
