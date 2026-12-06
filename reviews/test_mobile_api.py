@@ -89,6 +89,7 @@ class ReviewMobileAPITests(APITestCase):
         self.assertEqual(response.status_code, 201)
         self.assertTrue(response.data['is_owner'])
         self.assertTrue(response.data['is_verified_purchase'])
+        self.assertEqual(response.data['seller_name'], self.seller.username)
         detail = self.url('review-detail', response.data['id'])
         self.assertEqual(self.client.get(self.url('review-mine')).data['count'], 1)
         self.assertEqual(self.client.patch(detail, {'rating': 3}, format='json').status_code, 200)

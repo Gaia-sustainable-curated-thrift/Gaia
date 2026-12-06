@@ -9,6 +9,7 @@ from .models import Review, ReviewReport
 
 
 class ReviewSerializer(serializers.ModelSerializer):
+    seller_name = serializers.CharField(source='seller.username', read_only=True)
     reviewer = serializers.SerializerMethodField()
     reviewer_name = serializers.SerializerMethodField()
     order = serializers.SerializerMethodField()
@@ -22,7 +23,7 @@ class ReviewSerializer(serializers.ModelSerializer):
     class Meta:
         model = Review
         fields = [
-            'id', 'order', 'reviewer', 'reviewer_name', 'seller', 'rating',
+            'id', 'order', 'reviewer', 'reviewer_name', 'seller', 'seller_name', 'rating',
             'title', 'comment', 'is_anonymous', 'is_friendly', 'is_responsive',
             'is_trustworthy', 'helpful_count', 'has_voted', 'has_reported',
             'is_owner', 'can_reply', 'is_verified_purchase', 'seller_reply',
