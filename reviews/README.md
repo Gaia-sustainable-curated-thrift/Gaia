@@ -2,6 +2,29 @@
 
 Penanggung jawab: Keisha Janice Maulina Napitupulu.
 
+## Integrasi Flutter
+
+API `/api/reviews/` menggunakan data yang sama dengan website. Mobile mengirim
+`Authorization: Token <token>` dari API User; session website tetap memerlukan
+CSRF untuk operasi tulis. Dukungan token ini perlu digabung dan di-deploy ke PWS
+sebelum dipakai oleh aplikasi mobile pada server tersebut.
+
+Endpoint pendukung navigasi mobile:
+
+- `GET /api/reviews/sellers/?search=<nama>&page=1`: daftar seller aktif,
+  nama publik, rata-rata rating, dan jumlah review. Tidak mengembalikan email
+  atau informasi kontak.
+- `GET /api/reviews/eligible-orders/?page=1`: pesanan selesai milik pengguna
+  login yang belum direview, beserta nama seller. Pesanan akun lain, pesanan
+  belum selesai, dan seller nonaktif tidak disertakan.
+- `GET /api/reviews/seller/<id>/eligible-orders/`: pilihan pesanan untuk satu
+  seller; aturan akses sama dengan endpoint di atas.
+
+Ketiganya menggunakan pagination `{count, next, previous, results}`. Endpoint
+CRUD, summary, helpful, balasan, dan laporan tetap berada di modul `reviews`.
+Tidak ada perubahan skema database atau API modul User, Product, dan Transaksi.
+Tes token mobile dan penemuan seller tersedia di `reviews/test_mobile_api.py`.
+
 ## Fitur
 
 - CRUD review dengan rating 1–5, judul, komentar, dan pilihan anonim.

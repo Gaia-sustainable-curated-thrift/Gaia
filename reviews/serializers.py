@@ -121,10 +121,23 @@ class ReviewReportSerializer(serializers.ModelSerializer):
 
 
 class EligibleOrderSerializer(serializers.ModelSerializer):
+    seller_name = serializers.CharField(source='seller.username', read_only=True)
+
     class Meta:
         model = AccountOrder
-        fields = ['id', 'number', 'seller', 'product', 'title', 'date', 'status']
+        fields = ['id', 'number', 'seller', 'seller_name', 'product', 'title', 'date', 'status']
         read_only_fields = fields
+
+
+class ReviewSellerSerializer(serializers.Serializer):
+    id = serializers.IntegerField(read_only=True)
+    username = serializers.CharField(read_only=True)
+    display_name = serializers.SerializerMethodField()
+    average_rating = serializers.FloatField(read_only=True, allow_null=True)
+    total_reviews = serializers.IntegerField(read_only=True)
+
+    def get_display_name(self, obj):
+        return obj.get_full_name() or obj.get_username()
 
 
 class ReviewFilterSerializer(serializers.Serializer):

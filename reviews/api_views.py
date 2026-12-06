@@ -1,11 +1,12 @@
 """DRF endpoints kept separate from the existing HTML views."""
+from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Avg, BooleanField, Count, Exists, OuterRef, Value
+from django.db.models import Avg, BooleanField, Count, Exists, OuterRef, Q, Value
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import generics, status, viewsets
-from rest_framework.authentication import SessionAuthentication
+from rest_framework.authentication import SessionAuthentication, TokenAuthentication
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.pagination import PageNumberPagination
@@ -14,10 +15,13 @@ from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.models import AccountOrder
+from products.models import Product
+
 from .models import Review, ReviewReport
 from .purchases import eligible_orders
 from .serializers import (
-    EligibleOrderSerializer, ReviewFilterSerializer, ReviewReportSerializer,
+    EligibleOrderSerializer, ReviewFilterSerializer, ReviewReportSerializer, ReviewSellerSerializer,
     ReviewSerializer, ReviewWriteSerializer, SellerReplySerializer,
 )
 from .views import _get_seller
@@ -30,7 +34,7 @@ class ReviewPagination(PageNumberPagination):
 
 
 class ReviewAPI:
-    authentication_classes = [SessionAuthentication]
+    authentication_classes = [SessionAuthentication, TokenAuthentication]
     renderer_classes = [JSONRenderer]
 
     def finalize_response(self, request, response, *args, **kwargs):
@@ -189,8 +193,33 @@ class EligibleReviewOrdersView(ReviewAPI, generics.ListAPIView):
     pagination_class = ReviewPagination
 
     def get_queryset(self):
-        seller = _get_seller(self.kwargs['seller_id'])
-        return eligible_orders(self.request.user, seller)
+        seller_id = self.kwargs.get('seller_id')
+        seller = _get_seller(seller_id) if seller_id is not None else None
+        return eligible_orders(self.request.user, seller).select_related('seller')
+
+
+class ReviewSellerListView(ReviewAPI, generics.ListAPIView):
+    """Seller discovery owned by reviews; no changes to Product or User APIs."""
+    permission_classes = [AllowAny]
+    serializer_class = ReviewSellerSerializer
+    pagination_class = ReviewPagination
+
+    def get_queryset(self):
+        sellers = get_user_model().objects.filter(is_active=True).annotate(
+            has_products=Exists(Product.objects.filter(seller_id=OuterRef('pk'))),
+            has_reviews=Exists(Review.objects.filter(seller_id=OuterRef('pk'))),
+            has_orders=Exists(AccountOrder.objects.filter(seller_id=OuterRef('pk'))),
+        ).filter(Q(has_products=True) | Q(has_reviews=True) | Q(has_orders=True))
+        search = self.request.query_params.get('search', '').strip()[:100]
+        if search:
+            sellers = sellers.filter(
+                Q(username__icontains=search) | Q(first_name__icontains=search)
+                | Q(last_name__icontains=search)
+            )
+        return sellers.annotate(
+            average_rating=Avg('received_reviews__rating'),
+            total_reviews=Count('received_reviews'),
+        ).order_by('username', 'pk')
 
 
 class ReviewCSRFView(ReviewAPI, APIView):
