@@ -35,6 +35,17 @@ class ProductApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['price'], 150000)
 
+    def test_department_is_category_parent_and_missing_parent_is_null(self):
+        women = Category.objects.create(name='Women')
+        self.category.parent = women
+        self.category.save()
+        response = self.client.get('/api/products/')
+        self.assertEqual(response.data[0]['department'], 'Women')
+        self.category.parent = None
+        self.category.save()
+        response = self.client.get(f'/api/products/{self.product.pk}/')
+        self.assertIsNone(response.data['department'])
+
     def test_authenticated_user_can_create_listing(self):
         self.client.force_authenticate(self.seller)
         response = self.client.post('/api/products/', {
