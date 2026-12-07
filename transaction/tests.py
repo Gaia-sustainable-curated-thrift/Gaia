@@ -1,4 +1,12 @@
 from unittest.mock import patch
+from datetime import timedelta
+from rest_framework.authtoken.models import Token
+from rest_framework.test import APIClient
+
+from django.utils import timezone
+
+from transaction.models import ProductReservation, TransactionOrderState
+from transaction.views import expire_reservations
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError
@@ -119,3 +127,60 @@ class SingleItemCheckoutTests(TestCase):
         self.prepare_checkout(client)
         self.assertEqual(client.post(reverse('transaction:confirmation')).status_code, 403)
         self.assertFalse(AccountOrder.objects.exists())
+
+
+    def test_expired_payment_releases_product_reservation(self):
+        self.client.force_login(self.buyer)
+        self.prepare_checkout(self.client)
+        self.client.post(reverse('transaction:confirmation'))
+
+        order = AccountOrder.objects.get(user=self.buyer)
+        reservation = ProductReservation.objects.get(order=order)
+
+        ProductReservation.objects.filter(pk=reservation.pk).update(
+            expires_at=timezone.now() - timedelta(minutes=1)
+        )
+
+        expire_reservations()
+
+        order.refresh_from_db()
+        self.product.refresh_from_db()
+
+        self.assertEqual(
+            TransactionOrderState.objects.get(order=order).status,
+            TransactionOrderState.Status.EXPIRED,
+        )
+        self.assertFalse(
+            ProductReservation.objects.filter(order=order).exists()
+        )
+        self.assertEqual(
+            self.product.status,
+            Product.Status.AVAILABLE,
+        )
+
+
+    def test_transaction_api_returns_expired_status(self):
+        self.client.force_login(self.buyer)
+        self.prepare_checkout(self.client)
+        self.client.post(reverse('transaction:confirmation'))
+
+        order = AccountOrder.objects.get(user=self.buyer)
+        reservation = ProductReservation.objects.get(order=order)
+
+        ProductReservation.objects.filter(pk=reservation.pk).update(
+            expires_at=timezone.now() - timedelta(minutes=1)
+        )
+
+        token, _ = Token.objects.get_or_create(user=self.buyer)
+
+        api_client = APIClient()
+        api_client.credentials(
+            HTTP_AUTHORIZATION=f'Token {token.key}'
+        )
+
+        response = api_client.get('/api/transactions/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]['status'], 'expired')
+        self.assertIsNone(response.data[0]['expires_at'])
