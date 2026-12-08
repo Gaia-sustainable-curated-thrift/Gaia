@@ -697,14 +697,18 @@ class DeleteListingTests(TestCase):
         self.assertEqual(self.client.post(reverse('products:delete', args=['missing-listing'])).status_code, 404)
 
     def test_deleted_item_is_removed_from_the_current_bag_and_undo_entry(self):
-        keep = Product.objects.create(seller=self.owner, title='Keep In Bag', price=150000)
+        keep = Product.objects.create(seller=self.other, title='Keep In Bag', price=150000)
         self.client.force_login(self.owner)
         session = self.client.session
         session['bag'] = {str(self.product.pk): 2, str(keep.pk): 1}
         session['bag_undo'] = {'product_id': self.product.pk, 'quantity': 2}
         session.save()
         self.assertEqual(self.client.post(self.delete_url()).status_code, 302)
-        self.assertEqual(self.client.session['bag'], {str(keep.pk): 1})
+        from products.models import BasketItem
+        self.assertEqual(
+            list(BasketItem.objects.filter(user=self.owner).values_list('product_id', flat=True)),
+            [keep.pk],
+        )
         self.assertNotIn('bag_undo', self.client.session)
 
     def test_undo_for_a_different_product_is_preserved(self):

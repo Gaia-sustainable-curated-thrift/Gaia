@@ -375,7 +375,8 @@ def confirmation(request):
         except IntegrityError:
             raise
 
-        request.session.pop("bag", None)
+        for product_id in product_ids:
+            cart.remove(request.session, product_id)
 
         request.session["transaction_completed_orders"] = [
             order.pk for order in created_orders
