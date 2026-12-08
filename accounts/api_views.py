@@ -10,19 +10,17 @@ from allauth.socialaccount.helpers import complete_social_login
 from allauth.socialaccount.models import SocialAccount, SocialApp
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.contrib.auth.forms import PasswordChangeForm, PasswordResetForm
+from django.contrib.auth.forms import PasswordChangeForm, PasswordResetForm, SetPasswordForm
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.sessions.backends.signed_cookies import SessionStore
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.mail import send_mail
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Q
+from django.db.models import Count, OuterRef, Q, Subquery
 from django.db.models.deletion import ProtectedError, RestrictedError
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
-from rest_framework.authentication import TokenAuthentication
-from rest_framework.authtoken.models import Token
 from rest_framework.exceptions import Throttled, ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -32,7 +30,11 @@ from rest_framework.views import APIView
 from products.models import Product
 from products.serializers import ProductSerializer
 from .forms import DeleteAccountForm, EmailAuthenticationForm, ProfileForm, RegisterForm
-from .models import MobileDeletionCode, Profile, WishlistItem
+from .identity import mark_email_verified
+from .mobile_auth import MobileTokenAuthentication, issue_mobile_session
+from .mobile_email import consume_mobile_email_code, send_mobile_email_code
+from .models import MobileDeletionCode, MobileEmailCode, Profile, WishlistItem
+from .serializers import UserProfileSerializer, WishlistItemSerializer
 from .throttling import consume_bucket
 from .views import _deletion_blocked, _send_verification_email, _visible_wishlist_items
 
@@ -52,26 +54,17 @@ def valid(form):
 
 
 def user_data(request, user):
-    profile, _ = Profile.objects.get_or_create(user=user)
-    return {
-        'id': user.pk, 'full_name': user.get_full_name(), 'username': user.username,
-        'email': user.email, 'phone': profile.phone, 'city': profile.city,
-        'country': profile.country, 'email_verified': profile.email_verified,
-        'has_password': user.has_usable_password(),
-        'avatar_url': request.build_absolute_uri(profile.avatar.url) if profile.avatar else None,
-    }
+    Profile.objects.get_or_create(user=user)
+    return UserProfileSerializer(user, context={'request': request}).data
 
 
-def wishlist_data(request, item):
-    return {
-        'id': item.pk, 'product_key': item.product_key, 'title': item.title,
-        'condition': item.condition, 'price': item.price,
-        'image_url': request.build_absolute_uri(item.image) if item.image else None,
-    }
+def wishlist_with_product_ids(user):
+    products = Product.objects.filter(slug=OuterRef('product_key'), status=Product.Status.AVAILABLE)
+    return _visible_wishlist_items(user).annotate(product_id=Subquery(products.values('pk')[:1]))
 
 
 class AccountAPIView(APIView):
-    authentication_classes = [TokenAuthentication]
+    authentication_classes = [MobileTokenAuthentication]
     permission_classes = [IsAuthenticated]
 
     def finalize_response(self, request, response, *args, **kwargs):
@@ -93,15 +86,19 @@ class RegisterView(PublicAPIView):
             with transaction.atomic():
                 user = form.save()
                 Profile.objects.get_or_create(user=user)
-                token = Token.objects.create(user=user)
+                token = issue_mobile_session(user)
         except IntegrityError:
             raise ValidationError({'detail': 'Email or username already exists. Please try again.'})
         warning = None
         try:
-            _send_verification_email(request, user)
+            if request.data.get('verification_delivery') == 'code':
+                if not send_mobile_email_code(user, MobileEmailCode.Purpose.VERIFY):
+                    raise OSError('Verification email was not accepted')
+            else:
+                _send_verification_email(request, user)
         except (SMTPException, OSError):
-            warning = 'Account created, but verification email could not be sent. Please resend from settings.'
-        return Response({'token': token.key, 'user': user_data(request, user), 'warning': warning}, status=201)
+            warning = 'Akun sudah dibuat. Email verifikasi belum bisa dikirim. Coba kirim ulang dari pengaturan.'
+        return Response({'token': token, 'user': user_data(request, user), 'warning': warning}, status=201)
 
 
 class LoginView(PublicAPIView):
@@ -112,8 +109,7 @@ class LoginView(PublicAPIView):
         check_rate(request, 'login', f'user:{pk}' if pk is not None else identifier, 10, 60, 600)
         form = valid(EmailAuthenticationForm(request=request, data=request.data))
         user = form.get_user()
-        token, _ = Token.objects.get_or_create(user=user)
-        return Response({'token': token.key, 'user': user_data(request, user)})
+        return Response({'token': issue_mobile_session(user), 'user': user_data(request, user)})
 
 
 class GoogleLoginView(PublicAPIView):
@@ -171,8 +167,7 @@ class GoogleLoginView(PublicAPIView):
                 user = raw.user
                 if not user.is_authenticated or not user.is_active:
                     raise ValidationError({'detail': 'Akun Google tidak dapat masuk ke Gaia.'})
-                token, _ = Token.objects.get_or_create(user=user)
-                return Response({'token': token.key, 'user': user_data(request, user)})
+                return Response({'token': issue_mobile_session(user), 'user': user_data(request, user)})
         except IntegrityError:
             raise ValidationError({'detail': 'Akun Google belum bisa disambungkan. Coba lagi.'})
         finally:
@@ -187,7 +182,14 @@ class LogoutView(AccountAPIView):
 
 class MeView(AccountAPIView):
     def get(self, request):
-        return Response(user_data(request, request.user))
+        user = request.user
+        profile = user_data(request, user)
+        profile['activity'] = {
+            'products': user.products.count(),
+            'orders': user.account_orders.count(),
+            'wishlist': _visible_wishlist_items(user).count(),
+        }
+        return Response(profile)
 
     def patch(self, request):
         user = request.user
@@ -212,7 +214,7 @@ class MeView(AccountAPIView):
                 if _deletion_blocked(user):
                     raise ValidationError({'detail': 'Finish pending purchases and sales before deleting your account.'})
                 if not user.has_usable_password():
-                    _verify_deletion_code(user, request.auth.key, request.data.get('code'))
+                    _verify_deletion_code(user, request.auth.pk, request.data.get('code'))
                 user.delete()
         except (ProtectedError, RestrictedError):
             raise ValidationError({'detail': 'Account records must be retained. Please contact support.'})
@@ -250,7 +252,7 @@ class DeletionCodeView(AccountAPIView):
         check_rate(request, 'api-delete-send-minute', user.pk, 1, 30, 60)
         check_rate(request, 'api-delete-send-hour', user.pk, 4, 60, 3600)
         code = f'{randbelow(1_000_000):06d}'
-        digest = _deletion_digest(user, request.auth.key, code)
+        digest = _deletion_digest(user, request.auth.pk, code)
         MobileDeletionCode.objects.update_or_create(
             user=user, defaults={'digest': digest, 'expires_at': timezone.now() + timedelta(minutes=15)},
         )
@@ -275,8 +277,9 @@ class WishlistPagination(PageNumberPagination):
 class WishlistView(AccountAPIView):
     def get(self, request):
         pagination = WishlistPagination()
-        rows = pagination.paginate_queryset(_visible_wishlist_items(request.user).order_by('-pk'), request)
-        return pagination.get_paginated_response([wishlist_data(request, item) for item in rows])
+        rows = pagination.paginate_queryset(wishlist_with_product_ids(request.user).order_by('-pk'), request)
+        items = WishlistItemSerializer(rows, many=True, context={'request': request})
+        return pagination.get_paginated_response(items.data)
 
 
 class MyProductsView(AccountAPIView):
@@ -301,6 +304,10 @@ class MyProductsView(AccountAPIView):
 
 
 class WishlistAddView(AccountAPIView):
+    def get(self, request, pk):
+        item = wishlist_with_product_ids(request.user).filter(product_id=pk).first()
+        return Response({'item': WishlistItemSerializer(item, context={'request': request}).data if item else None})
+
     def post(self, request, pk):
         product = get_object_or_404(Product.objects.prefetch_related('images'), pk=pk, status=Product.Status.AVAILABLE)
         if product.seller_id == request.user.pk:
@@ -311,7 +318,8 @@ class WishlistAddView(AccountAPIView):
             defaults={'title': product.title, 'condition': product.get_condition_display(),
                       'price': product.price, 'image': image.image.url if image else '', 'removed': False},
         )
-        return Response(wishlist_data(request, item))
+        item.product_id = product.pk
+        return Response(WishlistItemSerializer(item, context={'request': request}).data)
 
 
 class WishlistItemView(AccountAPIView):
@@ -327,7 +335,8 @@ class WishlistRestoreView(AccountAPIView):
         item = get_object_or_404(WishlistItem, user=request.user, pk=pk, removed=True)
         item.removed = False
         item.save(update_fields=['removed'])
-        return Response(wishlist_data(request, item))
+        item.product_id = Product.objects.filter(slug=item.product_key, status=Product.Status.AVAILABLE).values_list('pk', flat=True).first()
+        return Response(WishlistItemSerializer(item, context={'request': request}).data)
 
 
 class ResendVerificationView(AccountAPIView):
@@ -351,8 +360,69 @@ class ChangePasswordView(AccountAPIView):
             raise ValidationError({'detail': 'This account uses external sign-in.'})
         form = valid(PasswordChangeForm(request.user, request.data))
         form.save()
-        Token.objects.filter(user=request.user).delete()
         return Response({'detail': 'Password changed. Please sign in again.'})
+
+
+class VerificationCodeView(AccountAPIView):
+    def post(self, request):
+        user = request.user
+        if not user.email:
+            raise ValidationError({'detail': 'Akun ini belum punya alamat email.'})
+        if not _has_verified_email(user):
+            check_rate(request, 'api-verify-code', user.pk, 1, 30, 60)
+            check_rate(request, 'api-verify-code-hour', user.pk, 4, 60, 3600)
+            if not send_mobile_email_code(user, MobileEmailCode.Purpose.VERIFY):
+                return Response({'detail': 'Email belum terkirim. Coba lagi dalam satu menit.'}, status=503)
+        return Response({'detail': 'Cek email untuk kode verifikasi jika akun belum terverifikasi.'})
+
+
+class VerifyEmailView(AccountAPIView):
+    def post(self, request):
+        check_rate(request, 'api-verify-confirm', request.user.pk, 6, 60, 900)
+        try:
+            with transaction.atomic():
+                user = get_object_or_404(get_user_model().objects.select_for_update(), pk=request.user.pk)
+                if not _has_verified_email(user):
+                    consume_mobile_email_code(user, MobileEmailCode.Purpose.VERIFY, request.data.get('code'))
+                    if not mark_email_verified(user):
+                        raise ValidationError({'detail': 'Email ini sudah terverifikasi pada akun lain.'})
+        except IntegrityError:
+            raise ValidationError({'detail': 'Email ini belum bisa diverifikasi.'})
+        return Response(user_data(request, user))
+
+
+def _account_for_reset(form):
+    user, *duplicates = list(form.get_users(form.cleaned_data['email'])) or [None]
+    return None if duplicates else user
+
+
+class ResetPasswordCodeView(PublicAPIView):
+    def post(self, request):
+        form = valid(PasswordResetForm(request.data))
+        email = form.cleaned_data['email'].casefold()
+        check_rate(request, 'api-reset-code-minute', email, 1, 20, 60)
+        check_rate(request, 'reset', email, 3, 20, 3600)
+        user = _account_for_reset(form)
+        if user is not None:
+            send_mobile_email_code(user, MobileEmailCode.Purpose.RESET)
+        return Response({'detail': 'Jika email terdaftar dan bisa dipulihkan, kode akan dikirim.'})
+
+
+class ResetPasswordConfirmView(PublicAPIView):
+    def post(self, request):
+        form = valid(PasswordResetForm(request.data))
+        email = form.cleaned_data['email'].casefold()
+        check_rate(request, 'api-reset-confirm', email, 6, 60, 900)
+        user = _account_for_reset(form)
+        if user is None:
+            raise ValidationError({'code': 'Kode salah atau kedaluwarsa.'})
+        with transaction.atomic():
+            user = get_object_or_404(get_user_model().objects.select_for_update(), pk=user.pk)
+            if user.email.casefold() != email or not user.is_active or not user.has_usable_password():
+                raise ValidationError({'code': 'Kode salah atau kedaluwarsa.'})
+            consume_mobile_email_code(user, MobileEmailCode.Purpose.RESET, request.data.get('code'))
+            valid(SetPasswordForm(user, request.data)).save()
+        return Response({'detail': 'Password diubah. Silakan masuk dengan password baru.'})
 
 
 class ResetPasswordView(PublicAPIView):

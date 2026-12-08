@@ -14,6 +14,10 @@ urlpatterns = [
     path('wishlist/<int:pk>/', api.WishlistItemView.as_view(), name='api-wishlist-item'),
     path('wishlist/<int:pk>/restore/', api.WishlistRestoreView.as_view(), name='api-wishlist-restore'),
     path('verify/resend/', api.ResendVerificationView.as_view(), name='api-verify-resend'),
+    path('verify/code/', api.VerificationCodeView.as_view(), name='api-verification-code'),
+    path('verify/confirm/', api.VerifyEmailView.as_view(), name='api-verify-email'),
     path('password/change/', api.ChangePasswordView.as_view(), name='api-password-change'),
     path('password/reset/', api.ResetPasswordView.as_view(), name='api-password-reset'),
+    path('password/reset/code/', api.ResetPasswordCodeView.as_view(), name='api-password-reset-code'),
+    path('password/reset/confirm/', api.ResetPasswordConfirmView.as_view(), name='api-password-reset-confirm'),
 ]
