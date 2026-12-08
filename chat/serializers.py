@@ -28,10 +28,16 @@ class ConversationSerializer(serializers.ModelSerializer):
     last_at = serializers.SerializerMethodField()
     unread = serializers.SerializerMethodField()
     product = serializers.SerializerMethodField()
+    role = serializers.SerializerMethodField()
+    can_offer = serializers.SerializerMethodField()
+    order_number = serializers.SerializerMethodField()
 
     class Meta:
         model = Conversation
-        fields = ('id', 'kind', 'title', 'initials', 'preview', 'last_at', 'unread', 'product')
+        fields = (
+            'id', 'kind', 'title', 'initials', 'preview', 'last_at', 'unread',
+            'product', 'role', 'can_offer', 'order_number',
+        )
 
     def _viewer(self):
         return self.context['request'].user
@@ -55,6 +61,22 @@ class ConversationSerializer(serializers.ModelSerializer):
 
     def get_product(self, conversation):
         return product_card(conversation.product, self.context.get('request'))
+
+    # buyer atau seller, dipakai aplikasi buat nentuin tombol offer
+    def get_role(self, conversation):
+        return 'buyer' if self._viewer().pk == conversation.buyer_id else 'seller'
+
+    # Aturan sama kayak tombol offer di halaman room web
+    def get_can_offer(self, conversation):
+        return (
+            conversation.kind == Conversation.Kind.PRODUCT
+            and self._viewer().pk == conversation.buyer_id
+            and conversation.product is not None
+            and conversation.product.is_purchasable
+        )
+
+    def get_order_number(self, conversation):
+        return conversation.order.number if conversation.order else None
 
 
 # Satu pesan untuk ditampilkan di ruang chat

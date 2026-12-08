@@ -1,6 +1,8 @@
 from django.contrib.auth import get_user_model
 from django.test import TestCase
+from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
+from accounts.models import AccountOrder
 from products.models import Product
 from . import services
 from .models import Conversation, Message
@@ -79,3 +81,67 @@ class ChatApiTests(TestCase):
         self.client.force_authenticate(self.seller)
         own = self.client.post('/api/chat/conversations/start/', {'product_id': self.product.pk}, format='json')
         self.assertEqual(own.status_code, 400)
+
+    def test_conversation_exposes_role_and_offer_permission(self):
+        self.client.force_authenticate(self.buyer)
+        row = self.client.get(f'/api/chat/conversations/{self.convo.pk}/').data
+        self.assertEqual((row['role'], row['can_offer'], row['order_number']), ('buyer', True, None))
+        self.client.force_authenticate(self.seller)
+        row = self.client.get(f'/api/chat/conversations/{self.convo.pk}/').data
+        self.assertEqual((row['role'], row['can_offer']), ('seller', False))
+
+    def test_unread_count(self):
+        self.client.force_authenticate(self.buyer)
+        self.assertEqual(self.client.get('/api/chat/conversations/unread-count/').data, {'unread': 1})
+        self.client.get(f'/api/chat/conversations/{self.convo.pk}/messages/')
+        self.assertEqual(self.client.get('/api/chat/conversations/unread-count/').data, {'unread': 0})
+
+    def test_seller_answers_offer(self):
+        offer = services.send_message(self.convo, self.buyer, kind=Message.Kind.OFFER, offer_price=250000)
+        url = f'/api/chat/conversations/{self.convo.pk}/offers/{offer.pk}/'
+
+        self.client.force_authenticate(self.buyer)
+        self.assertEqual(self.client.post(url, {'action': 'accept'}, format='json').status_code, 400)
+
+        self.client.force_authenticate(self.seller)
+        self.assertEqual(self.client.post(url, {'action': 'maybe'}, format='json').status_code, 400)
+        response = self.client.post(url, {'action': 'accept'}, format='json')
+        self.assertEqual((response.status_code, response.data['offer_status']), (200, 'accepted'))
+        self.assertEqual(self.client.post(url, {'action': 'decline'}, format='json').status_code, 400)
+
+        self.client.force_authenticate(self.stranger)
+        self.assertEqual(self.client.post(url, {'action': 'accept'}, format='json').status_code, 404)
+
+    def test_start_order_chat_only_for_order_owner(self):
+        order = AccountOrder.objects.create(
+            user=self.buyer, number='GA-2048', date='2026-10-12', status='in_transit',
+            title='The Everyday Tote', subtotal=289000, recipient='Buyer', address='Depok',
+        )
+        self.client.force_authenticate(self.stranger)
+        self.assertEqual(self.client.post('/api/chat/conversations/start/', {'order_id': order.pk}, format='json').status_code, 404)
+
+        self.client.force_authenticate(self.buyer)
+        response = self.client.post('/api/chat/conversations/start/', {'order_id': order.pk}, format='json')
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual((response.data['kind'], response.data['title'], response.data['order_number']), ('order', 'Order #GA-2048', 'GA-2048'))
+
+    def test_token_authentication_works(self):
+        token = Token.objects.create(user=self.buyer)
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {token.key}')
+        self.assertEqual(self.client.get('/api/chat/conversations/').status_code, 200)
+
+    def test_send_image_message(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from io import BytesIO
+        from PIL import Image
+        buffer = BytesIO()
+        Image.new('RGB', (2, 2)).save(buffer, 'PNG')
+        upload = SimpleUploadedFile('foto.png', buffer.getvalue(), content_type='image/png')
+        self.client.force_authenticate(self.buyer)
+        response = self.client.post(
+            f'/api/chat/conversations/{self.convo.pk}/messages/',
+            {'kind': 'image', 'image': upload}, format='multipart',
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data['kind'], 'image')
+        self.assertTrue(response.data['image'].startswith('http'))
