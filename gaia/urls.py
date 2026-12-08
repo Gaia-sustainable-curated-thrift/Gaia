@@ -31,6 +31,7 @@ urlpatterns = [
     path("api/transactions/", include("transaction.api_urls")),
     path("transaction/", include("transaction.urls")),
     path("chat/", include("chat.urls")),
+    path("api/chat/", include("chat.api_urls")),
     path("reviews/", include("reviews.urls")),
     path("api/reviews/", include("reviews.api_urls")),
 
