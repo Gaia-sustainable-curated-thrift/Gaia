@@ -24,6 +24,9 @@ class TransactionSerializer(serializers.ModelSerializer):
             'total',
             'payment_method',
             'expires_at',
+            'courier',
+            'tracking_number',
+            'status_note',
         )
         read_only_fields = fields
 
