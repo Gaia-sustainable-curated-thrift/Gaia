@@ -1,7 +1,7 @@
 from rest_framework import permissions, viewsets
 
 from .models import Product
-from .serializers import ProductSerializer
+from .serializers import ProductSerializer, ProductDetailSerializer
 
 
 class IsSellerOrReadOnly(permissions.BasePermission):
@@ -17,6 +17,9 @@ class ProductViewSet(viewsets.ModelViewSet):
         .select_related('category__parent', 'seller')
         .prefetch_related('images')
     )
+
+    def get_serializer_class(self):
+        return ProductDetailSerializer if self.action == 'retrieve' else ProductSerializer
 
     def perform_create(self, serializer):
         serializer.save(seller=self.request.user)

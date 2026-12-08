@@ -35,6 +35,26 @@ class ProductApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['price'], 150000)
 
+    def test_detail_returns_real_seller_review_and_active_wishlist_counts(self):
+        from accounts.models import WishlistItem
+        from reviews.models import Review
+
+        Review.objects.create(
+            seller=self.seller, reviewer=self.other, rating=4,
+            title='Great', comment='Great seller',
+        )
+        WishlistItem.objects.create(
+            user=self.other, product_key=self.product.slug,
+            title=self.product.title, price=self.product.price,
+        )
+        response = self.client.get(f'/api/products/{self.product.pk}/')
+        self.assertEqual(response.data['seller_average_rating'], 4)
+        self.assertEqual(response.data['seller_review_count'], 1)
+        self.assertEqual(response.data['wishlist_count'], 1)
+        WishlistItem.objects.filter(user=self.other).update(removed=True)
+        response = self.client.get(f'/api/products/{self.product.pk}/')
+        self.assertEqual(response.data['wishlist_count'], 0)
+
     def test_department_is_category_parent_and_missing_parent_is_null(self):
         women = Category.objects.create(name='Women')
         self.category.parent = women
