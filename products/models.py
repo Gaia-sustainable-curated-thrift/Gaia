@@ -129,8 +129,7 @@ class ProductImage(models.Model):
 
 
 class BasketItem(models.Model):
-    # Model ini nggak dipakai oleh shopping bag. Bag disimpan di session (lihat cart.py)
-    # supaya tamu bisa belanja sebelum login. Model ini dibiarkan untuk admin dan data lama.
+    # Logged-in users share this bag across web and mobile; guests use a session.
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='basket_items')
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name='basket_items')
     quantity = models.PositiveIntegerField(default=1)
