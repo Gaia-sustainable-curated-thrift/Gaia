@@ -14,7 +14,7 @@ class ProductViewSet(viewsets.ModelViewSet):
     permission_classes = (permissions.IsAuthenticatedOrReadOnly, IsSellerOrReadOnly)
     queryset = (
         Product.objects.filter(status=Product.Status.AVAILABLE)
-        .select_related('category', 'seller')
+        .select_related('category__parent', 'seller')
         .prefetch_related('images')
     )
 

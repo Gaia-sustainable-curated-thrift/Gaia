@@ -1,0 +1,52 @@
+from rest_framework import serializers
+
+from accounts.models import AccountOrder
+from .models import TransactionOrderState
+
+
+class TransactionSerializer(serializers.ModelSerializer):
+    total = serializers.IntegerField(read_only=True)
+    status = serializers.SerializerMethodField()
+    expires_at = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AccountOrder
+        fields = (
+            'id',
+            'number',
+            'date',
+            'status',
+            'title',
+            'condition',
+            'image',
+            'subtotal',
+            'shipping',
+            'total',
+            'payment_method',
+            'expires_at',
+            'courier',
+            'tracking_number',
+            'status_note',
+        )
+        read_only_fields = fields
+
+    def get_status(self, order):
+        state = getattr(order, 'transaction_state', None)
+
+        if state is None or state.status == TransactionOrderState.Status.ACTIVE:
+            return order.status
+
+        return state.status
+
+    def get_expires_at(self, order):
+        status = self.get_status(order)
+
+        if status != AccountOrder.Status.AWAITING_PAYMENT:
+            return None
+
+        reservation = getattr(order, 'product_reservation', None)
+
+        if reservation is None or reservation.is_expired:
+            return None
+
+        return reservation.expires_at
