@@ -21,9 +21,9 @@ from .order_display import order_display
 from django.urls import reverse, reverse_lazy
 from django.utils import timezone
 from django.views.decorators.http import require_POST, require_http_methods
-from allauth.account.models import EmailAddress
 from products.models import Product
 from .forms import DeleteAccountForm, ProfileForm, RegisterForm
+from .identity import mark_email_verified
 from .models import AccountOrder, Profile, WishlistItem
 
 
@@ -76,14 +76,7 @@ def verify_email(request, token):
         payload = signing.loads(token, salt='gaia-email', max_age=86400)
         with transaction.atomic():
             profile = get_object_or_404(Profile.objects.select_for_update(), user_id=payload['user'], user__email=payload['email'])
-            email = profile.user.email.strip().lower()
-            address = EmailAddress.objects.filter(user=profile.user, email__iexact=email).first()
-            if address is None:
-                address = EmailAddress.objects.create(
-                    user=profile.user, email=email,
-                    primary=not EmailAddress.objects.filter(user=profile.user, primary=True).exists(),
-                )
-            if not address.set_verified():
+            if not mark_email_verified(profile.user):
                 messages.error(request, 'This email belongs to another verified account. Please contact support.')
                 return redirect('profile')
         messages.success(request, 'Email verified. Your sustainable story starts here.')

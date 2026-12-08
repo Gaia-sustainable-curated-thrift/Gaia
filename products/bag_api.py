@@ -1,5 +1,5 @@
 """Token-authenticated account bag; guest product IDs are merged after login."""
-from rest_framework.authentication import TokenAuthentication
+from accounts.mobile_auth import MobileTokenAuthentication
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
@@ -11,7 +11,7 @@ from .serializers import ProductSerializer
 
 
 class BagView(APIView):
-    authentication_classes = [TokenAuthentication]
+    authentication_classes = [MobileTokenAuthentication]
     permission_classes = [IsAuthenticated]
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = 'bag'

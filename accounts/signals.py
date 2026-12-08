@@ -2,7 +2,7 @@ from django.db.models.signals import post_delete, pre_save
 from django.contrib.auth import get_user_model
 from django.dispatch import receiver
 from .avatars import schedule_avatar_delete
-from .models import Profile
+from .models import MobileSession, Profile
 
 
 @receiver(post_delete, sender=Profile)
@@ -17,3 +17,4 @@ def revoke_mobile_tokens_on_password_change(sender, instance, **kwargs):
         if previous is not None and previous != instance.password:
             from rest_framework.authtoken.models import Token
             Token.objects.filter(user_id=instance.pk).delete()
+            MobileSession.objects.filter(user_id=instance.pk).delete()

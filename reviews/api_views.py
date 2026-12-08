@@ -6,7 +6,8 @@ from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import generics, status, viewsets
-from rest_framework.authentication import SessionAuthentication, TokenAuthentication
+from rest_framework.authentication import SessionAuthentication
+from accounts.mobile_auth import MobileTokenAuthentication
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.pagination import PageNumberPagination
@@ -34,7 +35,7 @@ class ReviewPagination(PageNumberPagination):
 
 
 class ReviewAPI:
-    authentication_classes = [SessionAuthentication, TokenAuthentication]
+    authentication_classes = [SessionAuthentication, MobileTokenAuthentication]
     renderer_classes = [JSONRenderer]
 
     def finalize_response(self, request, response, *args, **kwargs):
