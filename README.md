@@ -703,6 +703,14 @@ Perubahan ini memerlukan migrasi `accounts.0008_auth_throttle_persistent_avatar`
 
 ## API User untuk Gaia Mobile
 
+Fitur mobile tambahan di `/api/accounts/`:
+
+- `GET /google/` memberi OAuth client ID publik dari konfigurasi Google Gaia. `POST /google/` memverifikasi `id_token` Google dan mengembalikan token DRF beserta profil.
+- `GET /products/?status=sold&page=1` menampilkan listing milik pengguna yang terautentikasi. Status opsional adalah `available` atau `sold`.
+- `POST /me/deletion-code/` mengirim kode 6 digit ke email terverifikasi akun tanpa password. `DELETE /me/` menerima kode tersebut bersama konfirmasi penghapusan. Kode kedaluwarsa dalam 15 menit dan terikat ke token DRF.
+
+Jalankan `python manage.py migrate` saat deploy untuk membuat tabel kode penghapusan. Konfigurasi email produksi diperlukan untuk mengirim kode. Daftarkan application ID dan sertifikat APK di proyek Google Cloud yang sama dengan OAuth client server Gaia.
+
 Backend menyediakan DRF pada `/api/accounts/` dengan database User/Profile/WishlistItem yang sama dengan halaman web. Flutter pendamping: https://github.com/Gaia-sustainable-curated-thrift/gaia-mobile/tree/feat/user-api-integration.
 
 | Metode | Route relatif terhadap `/api/accounts/` | Fungsi |
