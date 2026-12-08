@@ -1,6 +1,7 @@
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework.test import APIClient
+from rest_framework.authtoken.models import Token
 
 from .models import Category, Product
 
@@ -76,6 +77,34 @@ class ProductApiTests(TestCase):
         }, format='json')
         self.assertEqual(response.status_code, 201)
         self.assertEqual(Product.objects.get(pk=response.data['id']).seller, self.seller)
+
+    def test_category_api_returns_children_and_department(self):
+        women = Category.objects.create(name='Women')
+        self.category.parent = women
+        self.category.save()
+        response = self.client.get('/api/product-categories/')
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            {'id': self.category.pk, 'name': 'Tops', 'department': 'Women'},
+            response.data,
+        )
+
+    def test_multipart_listing_accepts_mobile_token_and_validates_category(self):
+        women = Category.objects.create(name='Women')
+        self.category.parent = women
+        self.category.save()
+        token = Token.objects.create(user=self.seller)
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {token.key}')
+        response = self.client.post('/api/products/', {
+            'title': 'Mobile listing', 'price': '100000',
+            'category': str(self.category.pk), 'condition': 'good',
+        }, format='multipart')
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(Product.objects.get(pk=response.data['id']).seller, self.seller)
+        response = self.client.post('/api/products/', {
+            'title': 'Invalid', 'price': '0', 'category': str(women.pk),
+        }, format='multipart')
+        self.assertEqual(response.status_code, 400)
 
     def test_only_owner_can_edit_or_delete_listing(self):
         self.client.force_authenticate(self.other)
