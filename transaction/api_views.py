@@ -159,7 +159,15 @@ class CheckoutAPIView(APIView):
                     expires_at__lte=timezone.now(),
                 ).delete()
 
+                from accounts.models import CheckoutPayment
+
                 batch = uuid.uuid4().hex[:10].upper()
+                payment_batch = CheckoutPayment.objects.create(
+                    user=request.user,
+                    reference=batch,
+                    payment_method=payment_labels[payment_method],
+                    total=sum(products[product_id].price for product_id in product_ids),
+                )
                 created_orders = []
 
                 for index, product_id in enumerate(product_ids, start=1):
@@ -170,6 +178,7 @@ class CheckoutAPIView(APIView):
                         user=request.user,
                         product=product,
                         seller=product.seller,
+                        payment_batch=payment_batch,
                         number=f'G-{batch}-{index:02d}',
                         date=timezone.localdate(),
                         status=AccountOrder.Status.AWAITING_PAYMENT,

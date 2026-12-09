@@ -14,7 +14,12 @@
 <h2 id="admin-order-actions">Administrator Actions</h2>
 {% if order_ui.can_confirm_payment %}<p class="small muted">Match this order with the payment you received before confirming. Buyer: {{ order.user.get_full_name|default:order.user.username }}.</p>
 <details class="order-confirmation"><summary class="button olive-button">Review Payment</summary>
+{% if order.payment_batch_id %}
+<p>Confirm that the combined payment for checkout {{ order.payment_batch.reference }} has been received.</p>
+<p><strong>Combined total: Rp{{ order.payment_batch.total }}</strong> · {{ order.payment_batch.orders.count }} orders.</p>
+{% else %}
 <p>Confirm that payment for order #{{ order.number }} has been received. This changes the order to Payment confirmed.</p>
+{% endif %}
 <form method="post" action="{% url 'transaction:confirm_payment' order.pk %}">{% csrf_token %}<button class="button olive-button" type="submit">Confirm Payment Received</button></form>
 </details>{% endif %}
 {% if order_ui.can_ship %}<p class="small muted">Payment is confirmed. Enter delivery details after handing the item to the courier.</p>

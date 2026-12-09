@@ -32,6 +32,35 @@ class WishlistItem(models.Model):
         constraints = [models.UniqueConstraint(fields=['user', 'product_key'], name='unique_user_wishlist_product')]
 
 
+class CheckoutPayment(models.Model):
+    class Status(models.TextChoices):
+        PENDING = 'pending', 'Pending'
+        PAID = 'paid', 'Paid'
+        CANCELLED = 'cancelled', 'Cancelled'
+        EXPIRED = 'expired', 'Expired'
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='checkout_payments',
+    )
+    reference = models.CharField(max_length=40, unique=True)
+    payment_method = models.CharField(max_length=80)
+    total = models.PositiveIntegerField()
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.PENDING,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-pk']
+
+    def __str__(self):
+        return self.reference
+
+
 class AccountOrder(models.Model):
     """Read-only order snapshot, pending integration with the marketplace module."""
     class Status(models.TextChoices):
@@ -40,6 +69,13 @@ class AccountOrder(models.Model):
         AWAITING_PAYMENT = 'awaiting_payment', 'Awaiting payment'
 
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='account_orders')
+    payment_batch = models.ForeignKey(
+        CheckoutPayment,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='orders',
+    )
     # Nullable for historical snapshots; new checkout records both links.
     product = models.ForeignKey('products.Product', on_delete=models.SET_NULL, null=True, blank=True, related_name='purchase_orders')
     seller = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='sales_orders')

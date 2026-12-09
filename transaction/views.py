@@ -462,39 +462,99 @@ def confirm_payment(request, order_id):
             pk=order_id,
         )
 
+        payment_batch = order.payment_batch
+
+        # Checkout mobile: satu konfirmasi untuk seluruh order dalam grup.
+        if payment_batch is not None:
+            payment_batch = type(payment_batch).objects.select_for_update().get(
+                pk=payment_batch.pk
+            )
+            batch_orders = list(
+                AccountOrder.objects.select_for_update()
+                .filter(payment_batch=payment_batch)
+                .order_by("pk")
+            )
+
+            states = [(item, get_order_state(item)) for item in batch_orders]
+            reservations = {
+                reservation.order_id: reservation
+                for reservation in ProductReservation.objects.select_for_update()
+                .filter(order_id__in=[item.pk for item in batch_orders])
+            }
+
+            if payment_batch.status == "paid":
+                messages.info(request, "This checkout payment has already been confirmed.")
+                return redirect("order_detail", pk=order.pk)
+
+            expired = any(
+                reservations.get(item.pk) is None
+                or reservations[item.pk].is_expired
+                for item in batch_orders
+            )
+
+            if expired:
+                for item, state in states:
+                    if state.status == TransactionOrderState.Status.ACTIVE:
+                        state.status = TransactionOrderState.Status.EXPIRED
+                        state.save(update_fields=["status", "updated_at"])
+                    release_order_reservation(item)
+
+                payment_batch.status = "expired"
+                payment_batch.save(update_fields=["status"])
+                messages.error(
+                    request,
+                    "Payment period for this checkout has expired. No orders were marked as paid.",
+                )
+                return redirect("order_detail", pk=order.pk)
+
+            if any(
+                item.status != AccountOrder.Status.AWAITING_PAYMENT
+                or state.status != TransactionOrderState.Status.ACTIVE
+                for item, state in states
+            ):
+                messages.error(
+                    request,
+                    "This checkout cannot be confirmed because one or more orders are no longer awaiting payment.",
+                )
+                return redirect("order_detail", pk=order.pk)
+
+            for item, state in states:
+                state.status = TransactionOrderState.Status.PAID
+                state.save(update_fields=["status", "updated_at"])
+
+            payment_batch.status = "paid"
+            payment_batch.save(update_fields=["status"])
+
+            messages.success(
+                request,
+                f"Combined payment confirmed for {len(batch_orders)} orders. "
+                f"Total: Rp{payment_batch.total:,}.",
+            )
+            return redirect("order_detail", pk=order.pk)
+
+        # Checkout lama/web: tetap konfirmasi satu order seperti sebelumnya.
         state = get_order_state(order)
 
         if (
             order.status != AccountOrder.Status.AWAITING_PAYMENT
             or state.status != TransactionOrderState.Status.ACTIVE
         ):
-            messages.error(
-                request,
-                "Order cannot be marked as paid."
-            )
+            messages.error(request, "Order cannot be marked as paid.")
             return redirect("order_detail", pk=order.pk)
 
-        reservation = ProductReservation.objects.filter(
-            order=order
-        ).first()
+        reservation = ProductReservation.objects.filter(order=order).first()
 
         if not reservation or reservation.is_expired:
             state.status = TransactionOrderState.Status.EXPIRED
-            state.save()
-
+            state.save(update_fields=["status", "updated_at"])
             release_order_reservation(order)
-
-            messages.error(
-                request,
-                "Payment period has expired."
-            )
+            messages.error(request, "Payment period has expired.")
             return redirect("order_detail", pk=order.pk)
 
         state.status = TransactionOrderState.Status.PAID
-        state.save()
+        state.save(update_fields=["status", "updated_at"])
 
     messages.success(request, "Payment confirmed.")
-
     return redirect("order_detail", pk=order.pk)
 
 
