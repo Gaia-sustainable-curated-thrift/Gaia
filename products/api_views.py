@@ -6,9 +6,10 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.throttling import AnonRateThrottle, UserRateThrottle
 from rest_framework.views import exception_handler as drf_exception_handler
-from rest_framework.authentication import SessionAuthentication, TokenAuthentication
+from rest_framework.authentication import SessionAuthentication
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from accounts.mobile_auth import MobileTokenAuthentication
 
 from .forms import ProductListingForm
 from .models import Category, Product, ProductImage
@@ -81,7 +82,7 @@ def _int_param(params, name):
 
 
 class ProductViewSet(viewsets.ModelViewSet):
-    authentication_classes = [TokenAuthentication, SessionAuthentication]
+    authentication_classes = [MobileTokenAuthentication, SessionAuthentication]
     serializer_class = ProductSerializer
     pagination_class = OptInPagination
     throttle_classes = [ProductAnonThrottle, ProductUserThrottle]
