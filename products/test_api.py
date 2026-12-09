@@ -1,4 +1,7 @@
+from unittest import mock
+
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.test import TestCase
 from rest_framework.test import APIClient
 from rest_framework.authtoken.models import Token
@@ -146,3 +149,105 @@ class LocalFlutterCorsTests(TestCase):
             HTTP_ACCESS_CONTROL_REQUEST_METHOD='GET',
         )
         self.assertNotIn('Access-Control-Allow-Origin', response)
+
+
+class ProductQueryTests(TestCase):
+    """Pencarian, filter, urutan, dan pagination opsional pada daftar produk."""
+
+    def setUp(self):
+        self.client = APIClient()
+        seller = get_user_model().objects.create_user(username='seller', password='test-password')
+        women = Category.objects.create(name='Women')
+        men = Category.objects.create(name='Men')
+        self.tops = Category.objects.create(name='Tops', parent=women)
+        self.bags = Category.objects.create(name='Bags', parent=men)
+        make = lambda title, price, category, condition: Product.objects.create(
+            seller=seller, title=title, price=price, category=category,
+            condition=condition, description='',
+        )
+        self.silk = make('Silk shirt', 100000, self.tops, 'excellent')
+        self.coat = make('Wool coat', 300000, self.tops, 'good')
+        self.bag = make('Leather bag', 200000, self.bags, 'signs_of_wear')
+
+    def titles(self, query):
+        response = self.client.get(f'/api/products/{query}')
+        self.assertEqual(response.status_code, 200)
+        rows = response.data['results'] if isinstance(response.data, dict) else response.data
+        return [row['title'] for row in rows]
+
+    def test_without_parameters_the_full_list_is_returned(self):
+        response = self.client.get('/api/products/')
+        self.assertIsInstance(response.data, list)
+        self.assertEqual(len(response.data), 3)
+
+    def test_search_matches_title_and_category(self):
+        self.assertEqual(self.titles('?search=silk'), ['Silk shirt'])
+        self.assertEqual(self.titles('?search=bags'), ['Leather bag'])
+
+    def test_filters_by_category_department_condition_and_price(self):
+        self.assertEqual(sorted(self.titles(f'?category={self.tops.pk}')), ['Silk shirt', 'Wool coat'])
+        self.assertEqual(self.titles('?department=men'), ['Leather bag'])
+        self.assertEqual(sorted(self.titles('?condition=excellent,good')), ['Silk shirt', 'Wool coat'])
+        self.assertEqual(self.titles('?min_price=150000&max_price=250000'), ['Leather bag'])
+
+    def test_ordering_by_price(self):
+        self.assertEqual(self.titles('?ordering=price'), ['Silk shirt', 'Leather bag', 'Wool coat'])
+        self.assertEqual(self.titles('?ordering=-price')[0], 'Wool coat')
+
+    def test_invalid_parameters_return_400_with_field_errors(self):
+        for query, field in (
+            ('?min_price=abc', 'min_price'),
+            ('?category=-1', 'category'),
+            ('?condition=ancient', 'condition'),
+            ('?min_price=500&max_price=100', 'min_price'),
+        ):
+            response = self.client.get(f'/api/products/{query}')
+            self.assertEqual(response.status_code, 400, query)
+            self.assertIn(field, response.data)
+
+    def test_pagination_is_opt_in(self):
+        response = self.client.get('/api/products/?page=1&page_size=2')
+        self.assertEqual(response.data['count'], 3)
+        self.assertEqual(len(response.data['results']), 2)
+        self.assertIsNotNone(response.data['next'])
+        second = self.client.get(response.data['next'])
+        self.assertEqual(len(second.data['results']), 1)
+
+    def test_filters_do_not_affect_detail(self):
+        response = self.client.get(f'/api/products/{self.coat.pk}/?condition=excellent')
+        self.assertEqual(response.status_code, 200)
+
+
+class ProductSafetyTests(TestCase):
+    """Rate limiting dan error handling khusus API Product."""
+
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self.client = APIClient()
+
+    def test_rate_limit_returns_429_json_after_the_limit(self):
+        from .api_views import ProductAnonThrottle
+
+        with mock.patch.object(ProductAnonThrottle, 'THROTTLE_RATES', {'product_anon': '2/minute'}):
+            self.assertEqual(self.client.get('/api/products/').status_code, 200)
+            self.assertEqual(self.client.get('/api/products/').status_code, 200)
+            response = self.client.get('/api/products/')
+        self.assertEqual(response.status_code, 429)
+        self.assertIn('detail', response.data)
+        self.assertIn('Retry-After', response)
+
+    def test_unexpected_error_is_json_not_html(self):
+        from .api_views import ProductViewSet
+
+        with mock.patch.object(ProductViewSet, 'list', side_effect=RuntimeError('boom')), \
+                self.assertLogs('products.api_views', level='ERROR'):
+            response = self.client.get('/api/products/')
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response['Content-Type'], 'application/json')
+        self.assertEqual(response.json()['status_code'], 500)
+
+    def test_known_errors_keep_their_original_shape(self):
+        response = self.client.get('/api/products/999999/')
+        self.assertEqual(response.status_code, 404)
+        self.assertIn('detail', response.json())
