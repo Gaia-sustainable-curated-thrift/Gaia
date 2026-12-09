@@ -5,7 +5,7 @@ from django.db import IntegrityError, transaction as db_transaction
 from django.utils import timezone
 
 from rest_framework import permissions, status, viewsets
-from rest_framework.authentication import TokenAuthentication
+from accounts.mobile_auth import MobileTokenAuthentication
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -38,7 +38,7 @@ class TransactionViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 class CheckoutAPIView(APIView):
-    authentication_classes = (TokenAuthentication,)
+    authentication_classes = (MobileTokenAuthentication,)
     permission_classes = (permissions.IsAuthenticated,)
 
     def post(self, request):
