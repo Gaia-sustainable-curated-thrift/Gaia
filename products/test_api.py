@@ -5,6 +5,7 @@ from django.core.cache import cache
 from django.test import TestCase
 from rest_framework.test import APIClient
 from rest_framework.authtoken.models import Token
+from accounts.mobile_auth import issue_mobile_session
 
 from .models import Category, Product
 
@@ -71,7 +72,8 @@ class ProductApiTests(TestCase):
         self.assertIsNone(response.data['department'])
 
     def test_authenticated_user_can_create_listing(self):
-        self.client.force_authenticate(self.seller)
+        token = Token.objects.create(user=self.seller)
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {token.key}')
         response = self.client.post('/api/products/', {
             'title': 'Second hand shirt',
             'price': 50000,
@@ -96,8 +98,8 @@ class ProductApiTests(TestCase):
         women = Category.objects.create(name='Women')
         self.category.parent = women
         self.category.save()
-        token = Token.objects.create(user=self.seller)
-        self.client.credentials(HTTP_AUTHORIZATION=f'Token {token.key}')
+        token = issue_mobile_session(self.seller)
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {token}')
         response = self.client.post('/api/products/', {
             'title': 'Mobile listing', 'price': '100000',
             'category': str(self.category.pk), 'condition': 'good',
