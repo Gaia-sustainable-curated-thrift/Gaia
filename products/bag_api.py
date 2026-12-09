@@ -5,7 +5,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from .account_bag import account_products, add_to_account_bag, merge_guest_products
+from .account_bag import account_products, add_to_account_bag, checkout_prices, merge_guest_products
 from .models import BasketItem, Product
 from .serializers import ProductSerializer
 
@@ -22,9 +22,13 @@ class BagView(APIView):
         return response
 
     def get(self, request):
-        return Response({'items': ProductSerializer(
-            account_products(request.user), many=True, context={'request': request},
-        ).data})
+        products = list(account_products(request.user))
+        prices = checkout_prices(request.user.pk, products)
+        rows = ProductSerializer(products, many=True, context={'request': request}).data
+        return Response({'items': [
+            {**row, 'checkout_price': prices[product.pk]}
+            for product, row in zip(products, rows)
+        ]})
 
     def post(self, request):
         product_id = request.data.get('product_id')

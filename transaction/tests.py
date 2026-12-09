@@ -14,8 +14,11 @@ from django.test import Client, TestCase
 from django.urls import reverse
 
 from accounts.models import AccountOrder
+from accounts.mobile_auth import issue_mobile_session
+from chat.models import Message
+from chat.services import respond_to_offer, send_message, start_conversation
 from products import cart
-from products.models import Product
+from products.models import BasketItem, Product
 
 
 class SingleItemCheckoutTests(TestCase):
@@ -35,6 +38,52 @@ class SingleItemCheckoutTests(TestCase):
         }
         session['transaction_payment'] = 'bank_transfer'
         session.save()
+
+    def test_mobile_bag_confirmation_and_order_use_the_buyers_accepted_offer(self):
+        BasketItem.objects.create(user=self.buyer, product=self.product)
+        BasketItem.objects.create(user=self.other_buyer, product=self.product)
+        conversation = start_conversation(self.buyer, self.product)
+        offer = send_message(
+            conversation, self.buyer, kind=Message.Kind.OFFER, offer_price=95000,
+        )
+        respond_to_offer(offer, self.seller, accept=True)
+
+        api = APIClient()
+        other = APIClient()
+        api.credentials(HTTP_AUTHORIZATION=f'Token {issue_mobile_session(self.buyer)}')
+        other.credentials(HTTP_AUTHORIZATION=f'Token {issue_mobile_session(self.other_buyer)}')
+        row = api.get('/api/bag/').data['items'][0]
+        self.assertEqual(row['price'], 130000)
+        self.assertEqual(row['checkout_price'], 95000)
+        self.assertEqual(other.get('/api/bag/').data['items'][0]['checkout_price'], 130000)
+
+        payload = {
+            'recipient': 'Buyer', 'phone': '081234', 'address': 'Sample Street',
+            'city': 'Depok', 'postal_code': '16424', 'country': 'Indonesia',
+            'payment_method': 'bank_transfer', 'product_ids': [self.product.pk],
+            'expected_prices': {str(self.product.pk): 130000},
+        }
+        stale = api.post('/api/transactions/checkout/', payload, format='json')
+        self.assertEqual(stale.status_code, 409)
+        self.assertFalse(AccountOrder.objects.exists())
+        self.assertTrue(BasketItem.objects.filter(user=self.buyer, product=self.product).exists())
+
+        payload['expected_prices'][str(self.product.pk)] = 95000
+        created = api.post('/api/transactions/checkout/', payload, format='json')
+        self.assertEqual(created.status_code, 201, created.data)
+        order = AccountOrder.objects.get(user=self.buyer)
+        self.assertEqual(created.data['orders'][0]['total'], 95000)
+        self.assertEqual(order.subtotal, 95000)
+        detail_route = f'/api/transactions/{order.pk}/'
+        detail = api.get(detail_route)
+        self.assertEqual(detail.data['product_id'], self.product.pk)
+        self.assertEqual(detail.data['recipient'], 'Buyer')
+        self.assertTrue(detail.data['can_chat_seller'])
+        self.assertFalse(detail.data['can_review'])
+        self.assertEqual(other.get(detail_route).status_code, 404)
+        order.status = AccountOrder.Status.COMPLETED
+        order.save(update_fields=['status'])
+        self.assertTrue(api.get(detail_route).data['can_review'])
 
     def test_checkout_reserves_one_item_even_if_an_old_session_has_a_larger_quantity(self):
         self.client.force_login(self.buyer)

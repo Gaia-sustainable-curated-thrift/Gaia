@@ -1,5 +1,6 @@
 from django.contrib.auth import SESSION_KEY as AUTH_SESSION_KEY
 
+from .account_bag import checkout_prices
 from .models import BasketItem, Product
 
 SESSION_KEY = 'bag'
@@ -120,10 +121,7 @@ def items(session):
     if owner_id is not None:
         products = products.exclude(seller_id=owner_id)
     by_id = {str(product.pk): product for product in products}
-    offer_prices = {}
-    if owner_id is not None:
-        from chat.services import accepted_offer_prices
-        offer_prices = accepted_offer_prices(owner_id, ids)
+    prices = checkout_prices(owner_id, by_id.values())
     available = {key: quantity for key, quantity in data.items() if key in by_id}
     if data != available:
         owner_id = session.get(AUTH_SESSION_KEY)
@@ -137,7 +135,7 @@ def items(session):
         product = by_id.get(key)
         if not product:
             continue
-        price = min(offer_prices.get(product.pk, product.price), product.price)
+        price = prices[product.pk]
         result.append({
             'product': product,
             'quantity': quantity,
