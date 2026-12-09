@@ -81,9 +81,39 @@ class SingleItemCheckoutTests(TestCase):
         self.assertTrue(detail.data['can_chat_seller'])
         self.assertFalse(detail.data['can_review'])
         self.assertEqual(other.get(detail_route).status_code, 404)
-        order.status = AccountOrder.Status.COMPLETED
+        self.assertTrue(detail.data['can_cancel'])
+        self.assertFalse(detail.data['can_complete'])
+        self.assertEqual(other.post(detail_route + 'cancel/').status_code, 404)
+        self.assertEqual(api.post(detail_route + 'complete/').status_code, 409)
+        order.status = AccountOrder.Status.IN_TRANSIT
         order.save(update_fields=['status'])
-        self.assertTrue(api.get(detail_route).data['can_review'])
+        TransactionOrderState.objects.filter(order=order).update(
+            status=TransactionOrderState.Status.IN_TRANSIT,
+        )
+        self.assertTrue(api.get(detail_route).data['can_complete'])
+        self.assertEqual(api.post(detail_route + 'cancel/').status_code, 409)
+        completed = api.post(detail_route + 'complete/')
+        self.assertEqual(completed.status_code, 200)
+        self.assertTrue(completed.data['can_review'])
+        self.assertFalse(completed.data['can_complete'])
+        self.assertEqual(api.post(detail_route + 'complete/').status_code, 200)
+
+    def test_mobile_can_cancel_and_release_reserved_product(self):
+        self.client.force_login(self.buyer)
+        self.prepare_checkout(self.client)
+        self.client.post(reverse('transaction:confirmation'))
+        order = AccountOrder.objects.get(user=self.buyer)
+        api = APIClient()
+        api.credentials(HTTP_AUTHORIZATION=f'Token {issue_mobile_session(self.buyer)}')
+        path = f'/api/transactions/{order.pk}/cancel/'
+        result = api.post(path)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.data['status'], 'cancelled')
+        self.assertFalse(result.data['can_cancel'])
+        self.assertFalse(ProductReservation.objects.filter(order=order).exists())
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.status, Product.Status.AVAILABLE)
+        self.assertEqual(api.post(path).status_code, 200)
 
     def test_checkout_reserves_one_item_even_if_an_old_session_has_a_larger_quantity(self):
         self.client.force_login(self.buyer)

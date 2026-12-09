@@ -17,54 +17,10 @@ from products.models import Product
 
 from .forms import OrderShippingForm, PaymentMethodForm, ShippingAddressForm
 from .models import ProductReservation, TransactionOrderState
-
-
-# =========================================================
-# HELPER
-# =========================================================
-
-def get_order_state(order):
-    legacy_status = {
-        AccountOrder.Status.IN_TRANSIT: TransactionOrderState.Status.IN_TRANSIT,
-        AccountOrder.Status.COMPLETED: TransactionOrderState.Status.COMPLETED,
-    }.get(order.status, TransactionOrderState.Status.ACTIVE)
-    state, _ = TransactionOrderState.objects.get_or_create(
-        order=order, defaults={'status': legacy_status},
-    )
-    return state
-
-
-def release_order_reservation(order):
-    # Only release the reservation belonging to this order, never a newer buyer's.
-    reservation = ProductReservation.objects.filter(order=order).first()
-    if reservation is None:
-        return
-    product = Product.objects.select_for_update().filter(pk=reservation.product_id).first()
-    if product is not None and product.status == Product.Status.SOLD:
-        product.status = Product.Status.AVAILABLE
-        product.save(update_fields=['status'])
-    reservation.delete()
-
-
-def expire_reservations():
-    expired_ids = list(ProductReservation.objects.filter(
-        expires_at__lte=timezone.now()
-    ).values_list('order_id', flat=True))
-    for order_id in expired_ids:
-        with db_transaction.atomic():
-            order = AccountOrder.objects.select_for_update().filter(pk=order_id).first()
-            if order is None:
-                continue
-            reservation = ProductReservation.objects.filter(order=order).first()
-            if reservation is None or not reservation.is_expired:
-                continue
-            state = get_order_state(order)
-            if state.status == TransactionOrderState.Status.ACTIVE and order.status == AccountOrder.Status.AWAITING_PAYMENT:
-                state.status = TransactionOrderState.Status.EXPIRED
-                state.save(update_fields=['status', 'updated_at'])
-                release_order_reservation(order)
-            elif state.status in (TransactionOrderState.Status.CANCELLED, TransactionOrderState.Status.EXPIRED):
-                release_order_reservation(order)
+from .order_actions import (
+    cancel_buyer_order, complete_buyer_order, expire_reservations, get_order_state,
+    release_order_reservation,
+)
 
 
 # =========================================================
@@ -410,47 +366,12 @@ def place_order(request):
 @login_required
 @require_POST
 def cancel_order(request, order_id):
-    with db_transaction.atomic():
-        order = get_object_or_404(
-            AccountOrder.objects.select_for_update(),
-            pk=order_id,
-            user=request.user,
-        )
-
-        state = get_order_state(order)
-
-        if state.status != TransactionOrderState.Status.ACTIVE:
-            messages.warning(
-                request,
-                "This order is no longer active."
-            )
-            return redirect("order_detail", pk=order.pk)
-
-        if order.status != AccountOrder.Status.AWAITING_PAYMENT:
-            messages.warning(
-                request,
-                "Only orders awaiting payment can be cancelled."
-            )
-            return redirect("order_detail", pk=order.pk)
-
-        reservation = ProductReservation.objects.filter(order=order).first()
-        if reservation is not None and reservation.is_expired:
-            state.status = TransactionOrderState.Status.EXPIRED
-            state.save(update_fields=['status', 'updated_at'])
-            release_order_reservation(order)
-            messages.warning(request, 'Payment period has expired.')
-            return redirect('order_detail', pk=order.pk)
-
-        state.status = TransactionOrderState.Status.CANCELLED
-        state.save(update_fields=['status', 'updated_at'])
-        release_order_reservation(order)
-
-    messages.success(
-        request,
-        "Your order has been cancelled."
-    )
-
-    return redirect("order_detail", pk=order.pk)
+    error = cancel_buyer_order(request.user, order_id)
+    if error:
+        messages.warning(request, error)
+    else:
+        messages.success(request, "Your order has been cancelled.")
+    return redirect("order_detail", pk=order_id)
 
 
 @staff_member_required
@@ -536,34 +457,9 @@ def ship_order(request, order_id):
 @login_required
 @require_POST
 def complete_order(request, order_id):
-    with db_transaction.atomic():
-        order = get_object_or_404(
-            AccountOrder.objects.select_for_update(),
-            pk=order_id,
-            user=request.user,
-        )
-
-        state = get_order_state(order)
-
-        if (
-            order.status != AccountOrder.Status.IN_TRANSIT
-            or state.status != TransactionOrderState.Status.IN_TRANSIT
-        ):
-            messages.error(
-                request,
-                "Order cannot be completed yet."
-            )
-            return redirect("order_detail", pk=order.pk)
-
-        order.status = AccountOrder.Status.COMPLETED
-        order.save(update_fields=["status"])
-
-        state.status = TransactionOrderState.Status.COMPLETED
-        state.save()
-
-    messages.success(
-        request,
-        "Order completed. You can now submit a review."
-    )
-
-    return redirect("order_detail", pk=order.pk)
+    error = complete_buyer_order(request.user, order_id)
+    if error:
+        messages.error(request, error)
+    else:
+        messages.success(request, "Order completed. You can now submit a review.")
+    return redirect("order_detail", pk=order_id)

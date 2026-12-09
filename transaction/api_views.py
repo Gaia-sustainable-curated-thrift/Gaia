@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from rest_framework import permissions, status, viewsets
 from accounts.mobile_auth import MobileTokenAuthentication
+from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -16,17 +17,33 @@ from products.models import BasketItem, Product
 from .api_serializers import TransactionDetailSerializer, TransactionSerializer
 from .forms import PaymentMethodForm, ShippingAddressForm
 from .models import ProductReservation, TransactionOrderState
-from .views import expire_reservations
+from .order_actions import cancel_buyer_order, complete_buyer_order, expire_reservations
 
 
 class TransactionViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = TransactionSerializer
     permission_classes = (permissions.IsAuthenticated,)
+    lookup_value_regex = r'[0-9]+'
 
     def get_serializer_class(self):
         if self.action == 'retrieve':
             return TransactionDetailSerializer
         return super().get_serializer_class()
+
+    def _buyer_action(self, operation):
+        error = operation(self.request.user, self.kwargs['pk'])
+        if error:
+            return Response({'detail': error}, status=status.HTTP_409_CONFLICT)
+        detail = TransactionDetailSerializer(self.get_object(), context=self.get_serializer_context())
+        return Response(detail.data)
+
+    @action(detail=True, methods=['post'])
+    def cancel(self, request, pk=None):
+        return self._buyer_action(cancel_buyer_order)
+
+    @action(detail=True, methods=['post'])
+    def complete(self, request, pk=None):
+        return self._buyer_action(complete_buyer_order)
 
     def get_queryset(self):
         expire_reservations()

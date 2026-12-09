@@ -35,13 +35,14 @@ class ProductSerializer(serializers.ModelSerializer):
 
 
 class ProductDetailSerializer(ProductSerializer):
+    seller_id = serializers.IntegerField(read_only=True)
     seller_average_rating = serializers.SerializerMethodField()
     seller_review_count = serializers.SerializerMethodField()
     wishlist_count = serializers.SerializerMethodField()
 
     class Meta(ProductSerializer.Meta):
         fields = ProductSerializer.Meta.fields + (
-            'seller_average_rating', 'seller_review_count', 'wishlist_count',
+            'seller_id', 'seller_average_rating', 'seller_review_count', 'wishlist_count',
         )
 
     def _seller_summary(self, product):

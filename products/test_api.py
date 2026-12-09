@@ -39,6 +39,7 @@ class ProductApiTests(TestCase):
         response = self.client.get(f'/api/products/{self.product.pk}/')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['price'], 150000)
+        self.assertEqual(response.data['seller_id'], self.seller.pk)
 
     def test_detail_returns_real_seller_review_and_active_wishlist_counts(self):
         from accounts.models import WishlistItem
