@@ -10,9 +10,10 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import AccountOrder
+from products.account_bag import checkout_prices
 from products.models import BasketItem, Product
 
-from .api_serializers import TransactionSerializer
+from .api_serializers import TransactionDetailSerializer, TransactionSerializer
 from .forms import PaymentMethodForm, ShippingAddressForm
 from .models import ProductReservation, TransactionOrderState
 from .views import expire_reservations
@@ -21,6 +22,11 @@ from .views import expire_reservations
 class TransactionViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = TransactionSerializer
     permission_classes = (permissions.IsAuthenticated,)
+
+    def get_serializer_class(self):
+        if self.action == 'retrieve':
+            return TransactionDetailSerializer
+        return super().get_serializer_class()
 
     def get_queryset(self):
         expire_reservations()
@@ -64,6 +70,7 @@ class CheckoutAPIView(APIView):
         # product_ids bersifat opsional.
         # Jika tidak dikirim, semua produk dalam Bag akan di-checkout.
         requested_ids = request.data.get('product_ids')
+        expected_prices = request.data.get('expected_prices')
 
         if requested_ids is not None:
             if (
@@ -78,6 +85,12 @@ class CheckoutAPIView(APIView):
                     {'error': 'product_ids must be a non-empty list of unique positive integers.'},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+        if expected_prices is not None and (
+            requested_ids is None or not isinstance(expected_prices, dict)
+            or set(expected_prices) != {str(pk) for pk in requested_ids}
+            or any(type(price) is not int or price < 0 for price in expected_prices.values())
+        ):
+            return Response({'error': 'Invalid checkout prices.'}, status=status.HTTP_400_BAD_REQUEST)
 
         # Proses reservasi yang sudah kedaluwarsa.
         expire_reservations()
@@ -93,7 +106,6 @@ class CheckoutAPIView(APIView):
                     BasketItem.objects
                     .select_for_update()
                     .filter(user=request.user)
-                    .select_related('product', 'product__seller')
                     .order_by('pk')
                 )
 
@@ -132,6 +144,7 @@ class CheckoutAPIView(APIView):
                     for product in Product.objects
                     .select_for_update()
                     .filter(pk__in=product_ids)
+                    .order_by('pk')
                 }
 
                 for product_id in product_ids:
@@ -141,6 +154,11 @@ class CheckoutAPIView(APIView):
                         return Response(
                             {'error': 'A product is no longer available.'},
                             status=status.HTTP_409_CONFLICT,
+                        )
+                    if product.seller_id == request.user.pk:
+                        return Response(
+                            {'error': 'You cannot buy your own listing.'},
+                            status=status.HTTP_400_BAD_REQUEST,
                         )
 
                     reservation = ProductReservation.objects.filter(
@@ -152,6 +170,15 @@ class CheckoutAPIView(APIView):
                             {'error': 'A product is currently reserved.'},
                             status=status.HTTP_409_CONFLICT,
                         )
+
+                prices = checkout_prices(request.user.pk, products.values())
+                if expected_prices is not None and expected_prices != {
+                    str(pk): price for pk, price in prices.items()
+                }:
+                    return Response(
+                        {'error': 'Harga keranjang berubah. Periksa total sebelum checkout lagi.'},
+                        status=status.HTTP_409_CONFLICT,
+                    )
 
                 # Bersihkan reservasi lama yang sudah kedaluwarsa.
                 ProductReservation.objects.filter(
@@ -176,7 +203,7 @@ class CheckoutAPIView(APIView):
                         title=product.title,
                         condition=product.get_condition_display(),
                         image=image.image.url if image else '',
-                        subtotal=product.price,
+                        subtotal=prices[product_id],
                         shipping=0,
                         recipient=address['recipient'],
                         phone=address['phone'],

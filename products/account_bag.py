@@ -4,6 +4,15 @@ from django.db import transaction
 from .models import BasketItem, Product
 
 
+def checkout_prices(buyer_id, products):
+    from chat.services import accepted_offer_prices
+
+    products = list(products)
+    offers = accepted_offer_prices(buyer_id, [product.pk for product in products]) if buyer_id else {}
+    return {product.pk: min(offers.get(product.pk, product.price), product.price)
+            for product in products}
+
+
 def account_products(user):
     """Return purchasable products in the user's bag, newest first."""
     return (
