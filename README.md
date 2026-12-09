@@ -703,33 +703,39 @@ Perubahan ini memerlukan migrasi `accounts.0008_auth_throttle_persistent_avatar`
 
 ## API User untuk Gaia Mobile
 
-Backend menyediakan DRF pada `/api/accounts/` dengan database User/Profile/WishlistItem yang sama dengan halaman web. Flutter pendamping: https://github.com/Gaia-sustainable-curated-thrift/gaia-mobile/tree/feat/user-api-integration.
+Fitur mobile tambahan di `/api/accounts/`:
+
+- `GET /google/` memberi OAuth client ID publik dari konfigurasi Google Gaia. `POST /google/` memverifikasi `id_token` Google dan mengembalikan token DRF beserta profil.
+- `GET /products/?status=sold&page=1` menampilkan listing milik pengguna yang terautentikasi. Status opsional adalah `available` atau `sold`.
+- `POST /me/deletion-code/` mengirim kode 6 digit ke email terverifikasi akun tanpa password. `DELETE /me/` menerima kode tersebut bersama konfirmasi penghapusan. Kode kedaluwarsa dalam 15 menit dan terikat ke token DRF.
+
+Jalankan `python manage.py migrate` saat deploy untuk membuat tabel kode penghapusan. Konfigurasi email produksi diperlukan untuk mengirim kode. Daftarkan application ID dan sertifikat APK di proyek Google Cloud yang sama dengan OAuth client server Gaia.
+
+Backend menyediakan DRF pada `/api/accounts/` dengan database User, Profile, dan WishlistItem yang sama dengan halaman web. Flutter pendamping ada di [Gaia Mobile](https://github.com/Gaia-sustainable-curated-thrift/gaia-mobile).
 
 | Metode | Route relatif terhadap `/api/accounts/` | Fungsi |
 | --- | --- | --- |
-| POST | `register/` | `full_name`, `email`, `password1`, `password2`; mengembalikan token dan user |
+| POST | `register/` | `full_name`, `email`, `password1`, `password2`; kirim `verification_delivery: code` untuk menerima kode verifikasi |
 | POST | `login/` | `username` (email/username), `password`; mengembalikan token dan user |
-| POST | `logout/` | Cabut token mobile; respons 204 |
-| GET, PATCH, DELETE | `me/` | Profil sendiri; PATCH field profil, DELETE dengan password, confirmation DELETE, acknowledge true |
+| POST | `logout/` | Cabut sesi mobile saat ini; respons 204 |
+| GET, PATCH, DELETE | `me/` | Profil dan jumlah aktivitas. PATCH untuk profil. DELETE menerima password atau kode email, frasa `DELETE`, dan `acknowledge: true` |
 | GET | `wishlist/?page=1` | Pagination 12 item: count, next, previous, results |
-| POST | `wishlist/products/<product_id>/` | Simpan produk tersedia milik pengguna lain |
+| GET, POST | `wishlist/products/<product_id>/` | Cek atau simpan produk favorit lewat ID |
 | DELETE | `wishlist/<item_id>/` | Soft delete favorit sendiri |
 | POST | `wishlist/<item_id>/restore/` | Undo favorit sendiri |
-| POST | `verify/resend/` | Kirim ulang email verifikasi, cooldown 60 detik |
-| POST | `password/change/` | old_password, new_password1, new_password2; mencabut token |
-| POST | `password/reset/` | email; tautan menuju form reset web |
+| POST | `verify/code/`, `verify/confirm/` | Kirim kode email atau konfirmasi dengan `code` |
+| POST | `password/change/` | `old_password`, `new_password1`, `new_password2`; cabut semua sesi mobile akun |
+| POST | `password/reset/code/`, `password/reset/confirm/` | Minta kode dengan `email`, lalu kirim `email`, `code`, `new_password1`, dan `new_password2` |
 
 Endpoint privat memakai `Authorization: Token <token>`, tanpa cookie/session browser. Web tetap memakai CSRF dan session. Form web dipakai ulang untuk validasi nama, email unik, profil, password, serta konfirmasi penghapusan. Pembatasan login/reset berbagi bucket database dengan web, termasuk identitas email/username yang mengacu ke akun sama. Endpoint register juga dibatasi per IP. Respons akun diberi Cache-Control no-store.
 
-Satu token DRF per akun: logout mobile mencabut token pada seluruh perangkat mobile akun tersebut, tidak mengakhiri sesi browser. Perubahan password dari web/mobile mencabut token lama. Login Google dan konfirmasi penghapusan akun eksternal tetap melalui web; DELETE API menolak akun tanpa password lokal. Penghapusan akun lokal tetap menolak pesanan pembelian/penjualan aktif. Token juga diterima oleh endpoint DRF Product, dengan izin kepemilikan yang tetap berlaku.
+Setiap login menerbitkan token mobile dengan masa berlaku 30 hari, disimpan sebagai hash di Django. Logout mencabut token perangkat tersebut. Penggantian atau reset password mencabut semua sesi mobile akun. Token DRF dari versi lama tetap diterima hingga 30 hari dari tanggal terbit. Kode verifikasi dan reset berlaku 15 menit. Alur lama `verify/resend/` dan `password/reset/` tetap tersedia untuk APK lama.
 
 Deploy:
 
-1. Merge branch backend `feat/user-mobile-api` setelah review dan CI.
-2. Jalankan `python manage.py migrate` pada database deployment untuk tabel `authtoken` bawaan DRF. Tidak ada perubahan skema model User milik proyek.
-3. Deploy aplikasi web. Workflow PWS saat ini dipicu oleh push ke `main`, sehingga push branch fitur saja belum membuat endpoint publik aktif.
-4. Pastikan layanan email/SMTP dikonfigurasi. Reset/verifikasi mengirim tautan ke halaman web yang sudah ada.
-5. Jalankan Flutter dengan GAIA_USER_API_BASE_URL menunjuk URL lengkap `/api/accounts/` dengan trailing slash. Default menggunakan situs PWS Gaia.
+1. Deploy backend dari `main` dan jalankan `python manage.py migrate`, termasuk migrasi `accounts.0010_mobile_sessions_and_email_codes`.
+2. Pastikan SMTP produksi bisa mengirim kode verifikasi, reset, dan hapus akun.
+3. Jalankan Flutter dengan GAIA_USER_API_BASE_URL menunjuk URL lengkap `/api/accounts/` dengan trailing slash. Default menggunakan situs PWS Gaia.
 
 Pengujian:
 
