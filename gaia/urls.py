@@ -5,6 +5,7 @@ from django.shortcuts import render
 from django.views.generic import RedirectView
 from .media import uploaded_image
 from products.bag_api import BagView, BagMergeView
+from products.api_views import ProductCategoriesView
 
 
 def not_found(request, exception=None):
@@ -25,6 +26,7 @@ urlpatterns = [
 
     path("products/", include("products.urls")),
     path("api/products/", include("products.api_urls")),
+    path("api/product-categories/", ProductCategoriesView.as_view(), name="api-product-categories"),
     path("api/bag/", BagView.as_view(), name="api-bag"),
     path("api/bag/merge/", BagMergeView.as_view(), name="api-bag-merge"),
     path("api/accounts/", include("accounts.api_urls")),
